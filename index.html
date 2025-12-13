@@ -1,0 +1,1519 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Sugar Lab | Master Cooked Sugar</title>
+    
+    <!-- App Icon (Browser Tab) -->
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🧪</text></svg>">
+
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        sugar: {
+                            light: '#fffbf0',
+                            dark: '#171717', // Neutral 900
+                            panel: '#262626' // Neutral 800
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <!-- Marked for Markdown Parsing -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;800&family=Lato:wght@400;700&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            font-family: 'Lato', sans-serif;
+        }
+        h1, h2, h3, h4 {
+            font-family: 'Playfair Display', serif;
+        }
+        .slide-up {
+            animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fadeIn {
+            animation: fadeIn 0.3s ease-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+        /* Hide Scrollbar */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        /* Loader */
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-radius: 50%;
+            border-top: 3px solid #d97706;
+            width: 20px;
+            height: 20px;
+            -webkit-animation: spin 1s linear infinite; /* Safari */
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        /* Markdown Styles */
+        .prose h3 { font-weight: bold; margin-top: 1em; margin-bottom: 0.5em; font-size: 1.1em; }
+        .prose ul { list-style-type: disc; padding-left: 1.5em; margin-bottom: 1em; }
+        .prose ol { list-style-type: decimal; padding-left: 1.5em; margin-bottom: 1em; }
+        .prose li { margin-bottom: 0.3em; line-height: 1.5; }
+        .prose strong { font-weight: 700; }
+        .prose p { margin-bottom: 0.8em; }
+        
+        /* Light Mode Markdown Colors */
+        .prose { color: #4b5563; } 
+        .prose h3 { color: #92400e; } 
+        .prose strong { color: #92400e; }
+
+        /* Dark Mode Markdown Colors */
+        .dark .prose { color: #d4d4d4; } 
+        .dark .prose h3 { color: #fbbf24; } 
+        .dark .prose strong { color: #fbbf24; }
+    </style>
+</head>
+<body class="bg-sugar-light text-gray-800 dark:bg-sugar-dark dark:text-gray-100 transition-colors duration-300">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- API HELPER ---
+        const callGemini = async (prompt, systemInstruction = "", format = "text", userApiKey = "") => {
+            if (!userApiKey) {
+                return "MISSING_API_KEY";
+            }
+
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${userApiKey}`;
+            
+            const payload = {
+                contents: [{ parts: [{ text: prompt }] }],
+                systemInstruction: { parts: [{ text: systemInstruction }] }
+            };
+
+            if (format === "json") {
+                payload.generationConfig = { responseMimeType: "application/json" };
+            }
+
+            let attempt = 0;
+            const maxRetries = 3;
+            const delays = [1000, 2000, 4000];
+
+            while (attempt <= maxRetries) {
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) throw new Error(`HTTP Error: ${response.status}`);
+
+                    const data = await response.json();
+                    return data.candidates?.[0]?.content?.parts?.[0]?.text || "Sorry, I couldn't generate a response.";
+                } catch (error) {
+                    attempt++;
+                    if (attempt > maxRetries) return `Error: ${error.message}. Check your API Key or connection.`;
+                    await new Promise(resolve => setTimeout(resolve, delays[attempt - 1]));
+                }
+            }
+        };
+
+        // --- SHARING / PERSISTENCE HELPERS ---
+        const saveGeneratedRecipe = (title, content) => {
+            try {
+                const id = `gen_${Date.now()}_${Math.floor(Math.random()*10000)}`;
+                const payload = { id, title, content, createdAt: new Date().toISOString() };
+                localStorage.setItem(`sugar_lab_generated_${id}`, JSON.stringify(payload));
+                // index
+                try {
+                    const idx = JSON.parse(localStorage.getItem('sugar_lab_generated_index') || '[]');
+                    idx.unshift({ id, title, createdAt: payload.createdAt });
+                    localStorage.setItem('sugar_lab_generated_index', JSON.stringify(idx));
+                } catch (e) {}
+                return id;
+            } catch (e) { return null; }
+        };
+
+        const getGeneratedRecipe = (id) => {
+            try {
+                const raw = localStorage.getItem(`sugar_lab_generated_${id}`);
+                return raw ? JSON.parse(raw) : null;
+            } catch (e) { return null; }
+        };
+
+        const shareRecipe = async (id) => {
+            const rec = getGeneratedRecipe(id);
+            if (!rec) return alert('Unable to find saved recipe to share.');
+            const url = `${location.origin}${location.pathname}#recipe=${encodeURIComponent(id)}`;
+            // Try Web Share API
+            if (navigator.share) {
+                try {
+                    await navigator.share({ title: rec.title || 'Shared Recipe', text: rec.title, url });
+                    return;
+                } catch (e) {
+                    // fallback to copying
+                }
+            }
+            try {
+                await navigator.clipboard.writeText(url);
+                alert('Share link copied to clipboard!');
+            } catch (e) {
+                prompt('Copy this link:', url);
+            }
+        };
+
+        // --- CUSTOM ICONS ---
+        const AppLogo = () => (
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" className="w-10 h-10 rounded-xl shadow-lg shadow-amber-200/50 dark:shadow-none border border-white/20 bg-[#fffbf0]">
+                <path d="M38 15 L62 15 L62 35 L80 80 Q85 90 75 90 L25 90 Q15 90 20 80 L38 35 Z" fill="none" stroke="#3e2723" strokeWidth="3" strokeLinejoin="round" />
+                <path d="M22 80 L78 80 Q82 82 75 88 L25 88 Q18 82 22 80" fill="#d97706" />
+                <path d="M23 75 Q50 85 77 75 L79 82 L21 82 Z" fill="#f59e0b" /> 
+                <path d="M23 75 L21 82 L79 82 L77 75 L38 38 L62 38 L62 35 L38 35 Z" fill="#fbbf24" opacity="0.4" />
+                <rect x="36" y="12" width="28" height="6" rx="2" fill="none" stroke="#3e2723" strokeWidth="3" />
+                <circle cx="50" cy="70" r="3" fill="#f59e0b" />
+                <circle cx="45" cy="60" r="2" fill="#f59e0b" />
+                <circle cx="55" cy="65" r="2.5" fill="#f59e0b" />
+                <path d="M62 35 L64 30 L66 35 L71 37 L66 39 L64 44 L62 39 L57 37 Z" fill="white" />
+            </svg>
+        );
+
+        const ProjectIcon = ({ type }) => {
+            const commonClasses = "w-16 h-16 rounded-lg shadow-sm group-hover:scale-105 transition-transform shrink-0 border border-white/10";
+            
+            if (type === 'sauce') {
+                return (
+                    <svg viewBox="0 0 100 100" className={`${commonClasses} bg-amber-100 dark:bg-amber-900/30`}>
+                        <path d="M20 70 Q50 90 80 70 Q90 60 70 50 Q50 30 30 50 Q10 60 20 70" fill="#d97706" opacity="0.8"/>
+                        <path d="M50 20 L50 60" stroke="#d97706" strokeWidth="6" strokeLinecap="round"/>
+                        <circle cx="50" cy="70" r="4" fill="#d97706"/>
+                        <path d="M30 55 Q40 50 50 55" fill="none" stroke="white" strokeWidth="2" opacity="0.4"/>
+                    </svg>
+                );
+            }
+            if (type === 'hard') {
+                return (
+                    <svg viewBox="0 0 100 100" className={`${commonClasses} bg-orange-100 dark:bg-orange-900/30`}>
+                        <path d="M25 75 L35 25 L85 35 L75 85 Z" fill="#ea580c" stroke="#9a3412" strokeWidth="2" />
+                        <circle cx="45" cy="45" r="5" fill="#fed7aa"/>
+                        <circle cx="65" cy="65" r="6" fill="#fed7aa"/>
+                        <circle cx="60" cy="40" r="4" fill="#fed7aa"/>
+                        <path d="M35 25 L50 50" stroke="white" strokeWidth="1" opacity="0.5"/>
+                    </svg>
+                );
+            }
+            if (type === 'deco') {
+                return (
+                    <svg viewBox="0 0 100 100" className={`${commonClasses} bg-yellow-100 dark:bg-yellow-900/30`}>
+                        <path d="M20 50 Q50 10 80 50" fill="none" stroke="#ca8a04" strokeWidth="1"/>
+                        <path d="M25 55 Q50 20 75 55" fill="none" stroke="#ca8a04" strokeWidth="1"/>
+                        <path d="M30 60 Q50 30 70 60" fill="none" stroke="#ca8a04" strokeWidth="1"/>
+                        <path d="M50 20 L50 80" fill="none" stroke="#ca8a04" strokeWidth="2"/>
+                        <circle cx="50" cy="50" r="30" fill="none" stroke="#ca8a04" strokeWidth="1" opacity="0.3"/>
+                    </svg>
+                );
+            }
+            if (type === 'soft') {
+                return (
+                    <svg viewBox="0 0 100 100" className={`${commonClasses} bg-stone-200 dark:bg-stone-800`}>
+                        <path d="M30 40 L70 40 L70 80 L30 80 Z" fill="#78350f" />
+                        <path d="M30 40 L50 25 L90 25 L70 40 Z" fill="#92400e" />
+                        <path d="M70 80 L90 65 L90 25 L70 40 Z" fill="#5c2608" />
+                        <rect x="45" y="35" width="4" height="4" fill="white" opacity="0.8" transform="rotate(45 47 37)"/>
+                        <rect x="55" y="30" width="3" height="3" fill="white" opacity="0.8" transform="rotate(15 56 31)"/>
+                    </svg>
+                );
+            }
+            return <div className={commonClasses} />;
+        };
+
+        // --- DATA ---
+        const METHODS = {
+            dry: {
+                id: 'dry',
+                title: 'The Dry Method',
+                subtitle: 'Pure Sugar • Direct Heat',
+                desc: 'Sugar is heated directly in the pan without water. It melts, then liquefies, then browns rapidly.',
+                pros: ['Fastest method (5-10 mins)', 'Intense, toasted flavor', 'Perfect for brittles'],
+                cons: ['High risk of burning', 'Uneven melting', 'Harder to control color'],
+                bestFor: 'Creme Brûlée crust, Praline, Flan, Quick sauces',
+                color: 'border-orange-500 text-orange-600 dark:text-orange-400',
+                bgIcon: 'bg-orange-100 dark:bg-orange-900/30',
+                recipeId: 'dry_sauce'
+            },
+            wet: {
+                id: 'wet',
+                title: 'The Wet Method',
+                subtitle: 'Sugar + Water • Precision',
+                desc: 'Sugar is dissolved in water first. The water boils off completely before caramelization begins.',
+                pros: ['Precise color control', 'Prevents burning early on', 'Smooth, glassy finish'],
+                cons: ['Slow (20+ mins)', 'Risk of crystallization (grainy)'],
+                bestFor: 'Spun sugar, Candied apples, Honeycomb, Lollipops',
+                color: 'border-blue-500 text-blue-600 dark:text-blue-400',
+                bgIcon: 'bg-blue-100 dark:bg-blue-900/30',
+                recipeId: 'wet_basic'
+            },
+            butter: {
+                id: 'butter',
+                title: 'Butterscotch Method',
+                subtitle: 'Butter + Sugar • Richness',
+                desc: 'Butter is melted first, then sugar is added. Technically not "caramel" but a Maillard reaction.',
+                pros: ['Easiest / Foolproof', 'Rich buttery taste', 'Low burn risk'],
+                cons: ['Softer set', 'Lacks "burnt sugar" complexity'],
+                bestFor: 'Ice cream topping, Sticky Toffee Pudding, Cookie bars',
+                color: 'border-yellow-500 text-yellow-600 dark:text-yellow-400',
+                bgIcon: 'bg-yellow-100 dark:bg-yellow-900/30',
+                recipeId: 'butter_sauce'
+            }
+        };
+
+        const RECIPES = {
+            dry_sauce: {
+                id: 'dry_sauce',
+                category: 'dry',
+                title: 'Classic Dry Salted Caramel',
+                yield: 'Makes ~1 cup sauce',
+                prepTime: '2 mins',
+                cookTime: '5-8 mins',
+                ingredients: [
+                    '1 cup (200g) White Granulated Sugar',
+                    '6 tbsp (85g) Butter (room temp, cubed)',
+                    '1/2 cup (120ml) Heavy Cream (warm)',
+                    '1 tsp Sea Salt'
+                ],
+                steps: [
+                    'Heat sugar in a wide stainless steel pan over medium heat.',
+                    'Wait until edges liquefy. Gently drag liquid to center with spatula.',
+                    'Stir gently until all sugar is melted and amber colored. Turn off heat.',
+                    'Immediately whisk in butter (careful, it will foam!).',
+                    'Pour in cream slowly while whisking constantly.',
+                    'Stir in salt and let cool.'
+                ],
+                warning: 'The mixture will bubble violently when adding dairy. Stand back!',
+                style: 'border-l-4 border-orange-500'
+            },
+            dry_praline: {
+                id: 'dry_praline',
+                category: 'dry',
+                title: 'Hazelnut Praline Paste',
+                yield: 'Makes 1 jar',
+                prepTime: '10 mins',
+                cookTime: '10 mins',
+                ingredients: [
+                    '1 cup (200g) White Granulated Sugar',
+                    '1.5 cups (200g) Hazelnuts (Roasted & skinned)',
+                    'Pinch of salt'
+                ],
+                steps: [
+                    'Prepare a baking sheet lined with parchment paper or a silicone mat.',
+                    'Melt sugar using the Dry Method until it is a deep amber liquid.',
+                    'Stir in the roasted nuts quickly to coat them.',
+                    'Pour onto the baking sheet and spread flat. Let cool completely (hardens like glass).',
+                    'Break the hard brittle into shards.',
+                    'Blitz in a food processor for 5-10 mins until it turns into a liquid paste.'
+                ],
+                warning: 'Do not touch the hot sugar-coated nuts. Use a spatula.',
+                style: 'border-l-4 border-orange-500'
+            },
+            wet_basic: {
+                id: 'wet_basic',
+                category: 'wet',
+                title: 'Master Wet Caramel Syrup',
+                yield: 'Makes ~2/3 cup syrup',
+                prepTime: '1 min',
+                cookTime: '15-20 mins',
+                ingredients: [
+                    '1 cup (200g) White Granulated Sugar',
+                    '1/3 cup (80ml) Water',
+                    '1 tsp Corn Syrup or Lemon Juice (prevents crystals)'
+                ],
+                steps: [
+                    'Combine sugar, water, and corn syrup in a saucepan. Stir to wet sand consistency.',
+                    'Bring to boil over medium-high. STOP STIRRING.',
+                    'Cover with lid for 2 mins to wash down sides.',
+                    'Remove lid. Boil until water evaporates and color turns amber (approx 340°F).',
+                    'Remove from heat immediately. Use for coating flan molds or spun sugar.'
+                ],
+                warning: 'Do not stir once boiling or it will turn grainy!',
+                style: 'border-l-4 border-blue-500'
+            },
+            wet_honeycomb: {
+                id: 'wet_honeycomb',
+                category: 'wet',
+                title: 'Old-Fashioned Honeycomb',
+                yield: 'Makes 1 large slab',
+                prepTime: '5 mins',
+                cookTime: '15 mins',
+                ingredients: [
+                    '1 cup (200g) Sugar',
+                    '1/3 cup Corn Syrup (or Golden Syrup)',
+                    '1.5 tsp Baking Soda (sifted)',
+                    '1/4 cup Water'
+                ],
+                steps: [
+                    'Line a 8x8 inch pan with parchment paper.',
+                    'Boil sugar, corn syrup, and water using Wet Method to 300°F (Hard Crack).',
+                    'Remove from heat. Immediately dump in baking soda.',
+                    'Whisk vigorousy for 3 seconds ONLY to incorporate.',
+                    'Pour into pan immediately. Do not spread or touch (it will deflate).',
+                    'Let cool for 1 hour, then crack into pieces.'
+                ],
+                warning: 'The mixture will expand 4x in size instantly. Use a deep pot.',
+                style: 'border-l-4 border-blue-500'
+            },
+            wet_glass: {
+                id: 'wet_glass',
+                category: 'wet',
+                title: 'Glass Candy / Apples',
+                yield: 'Coats 6 apples',
+                prepTime: '10 mins',
+                cookTime: '20 mins',
+                ingredients: [
+                    '2 cups Sugar',
+                    '1/2 cup Corn Syrup',
+                    '3/4 cup Water',
+                    'Food coloring (optional)'
+                ],
+                steps: [
+                    'Combine ingredients. Boil using Wet Method to 300°F (Hard Crack).',
+                    'Remove from heat. Stir in coloring gently if using.',
+                    'Wait for bubbles to stop completely (crucial for clear glass).',
+                    'Dip dry apples or pour onto molds.',
+                    'Let harden at room temperature.'
+                ],
+                warning: 'Humidity is the enemy. Do not make on rainy days.',
+                style: 'border-l-4 border-blue-500'
+            },
+            butter_sauce: {
+                id: 'butter_sauce',
+                category: 'butter',
+                title: 'Easy Butterscotch Sauce',
+                yield: 'Makes ~1.5 cups sauce',
+                prepTime: '5 mins',
+                cookTime: '10 mins',
+                ingredients: [
+                    '1/2 cup (113g) Butter',
+                    '1 cup (200g) Dark Brown Sugar',
+                    '1/2 cup (120ml) Heavy Cream',
+                    '1 tsp Vanilla'
+                ],
+                steps: [
+                    'Melt butter in saucepan.',
+                    'Add sugar. Whisk until bubbly.',
+                    'Cook for 3-4 mins until slightly thickened.',
+                    'Whisk in cream slowly. Simmer 2 mins.',
+                    'Remove from heat and add vanilla.'
+                ],
+                warning: 'Separate? Add a splash of water and whisk heat to fix.',
+                style: 'border-l-4 border-yellow-500'
+            },
+            butter_toffee: {
+                id: 'butter_toffee',
+                category: 'butter',
+                title: 'English Toffee',
+                yield: 'Makes 1 sheet',
+                prepTime: '10 mins',
+                cookTime: '20 mins',
+                ingredients: [
+                    '1 cup (226g) Butter',
+                    '1 cup (200g) Sugar',
+                    'Pinch of salt',
+                    '1 tsp Vanilla',
+                    'Topping: Chocolate chips + Chopped Almonds'
+                ],
+                steps: [
+                    'Melt butter and sugar together in a pot.',
+                    'Cook over medium heat, stirring constantly (unlike caramel).',
+                    'Cook until it reaches 300°F (Hard Crack) and looks like peanut butter color.',
+                    'Pour immediately onto baking sheet.',
+                    'Sprinkle chocolate chips on top. Wait 2 mins for them to melt, then spread.',
+                    'Top with almonds. Cool completely.'
+                ],
+                warning: 'Butter might separate if heat is too high. Stir steady.',
+                style: 'border-l-4 border-yellow-500'
+            }
+        };
+
+        const TEMP_STAGES = [
+            { temp: 230, label: 'Thread', desc: 'Syrupy threads (Syrups)', visual: 'bg-yellow-100' },
+            { temp: 240, label: 'Soft Ball', desc: 'Soft, squishy ball (Fudge)', visual: 'bg-yellow-200' },
+            { temp: 250, label: 'Firm Ball', desc: 'Malleable ball (Caramels)', visual: 'bg-yellow-300' },
+            { temp: 265, label: 'Hard Ball', desc: 'Sticky & firm (Nougat)', visual: 'bg-yellow-400' },
+            { temp: 270, label: 'Soft Crack', desc: 'Bendable threads (Taffy)', visual: 'bg-yellow-500' },
+            { temp: 300, label: 'Hard Crack', desc: 'Brittle snap (Toffee/Honeycomb)', visual: 'bg-amber-500' },
+            { temp: 338, label: 'Light Caramel', desc: 'Liquid gold (Flan/Cages)', visual: 'bg-amber-600' },
+            { temp: 350, label: 'Dark Caramel', desc: 'Deep amber, nutty (Sauces)', visual: 'bg-amber-800' },
+            { temp: 410, label: 'Black Jack', desc: 'Burnt, bitter (Coloring agent)', visual: 'bg-gray-900 text-white' }
+        ];
+
+        const REACTIONS = [
+             {
+                id: 'honeycomb',
+                title: 'The Honeycomb Reaction',
+                subtitle: 'Thermal Decomposition',
+                icon: 'wind',
+                color: 'text-amber-600 dark:text-amber-400',
+                bgIcon: 'bg-amber-100 dark:bg-amber-900/30',
+                desc: 'When Baking Soda (Sodium Bicarbonate) hits hot caramel (300°F+), it instantly decomposes into Carbon Dioxide gas. These bubbles get trapped in the rapidly cooling sugar, creating the rigid, airy sponge structure.',
+                tip: 'Tip: Do not stir after adding soda! It will deflate the bubbles.'
+            },
+            {
+                id: 'acid',
+                title: 'Inversion (Doctoring)',
+                subtitle: 'Preventing Crystals',
+                icon: 'citrus',
+                color: 'text-green-600 dark:text-green-400',
+                bgIcon: 'bg-green-100 dark:bg-green-900/30',
+                desc: 'Adding acid (Lemon Juice/Cream of Tartar) breaks sucrose into glucose and fructose. These odd-shaped molecules physically block sucrose crystals from snapping together, keeping your candy clear.',
+                tip: 'Tip: Essential for lollipops and glass candy.'
+            }
+        ];
+
+        const SUBSTITUTIONS = [
+            {
+                id: 'brown_sugar',
+                swap: 'Brown Sugar instead of White',
+                icon: 'cookie',
+                result: 'Softer Texture + Moisture',
+                detail: 'Brown sugar has molasses, which adds acid and water. It is harder to get to a "hard crack" stage and will absorb moisture from the air (becoming sticky) faster than white sugar.'
+            },
+            {
+                id: 'honey',
+                swap: 'Honey instead of Corn Syrup',
+                icon: 'flower',
+                result: 'Stronger Flavor + Browning',
+                detail: 'Honey creates the same anti-crystal effect as corn syrup, but it has a distinct flavor and burns faster. Use it for nougats, but avoid for clear lollipops (it turns yellow).'
+            },
+            {
+                id: 'butter_salt',
+                swap: 'Salted instead of Unsalted Butter',
+                icon: 'droplets',
+                result: 'Less Control',
+                detail: 'Salted butter can vary by brand. For caramel, it is safer to use Unsalted Butter and add flaky salt at the end so you can control the balance.'
+            }
+        ];
+
+        const WIZARD_STEPS = {
+            start: {
+                q: "What are you making today?",
+                opts: [
+                    { label: "Sauce / Topping", next: 'sauce', type: 'sauce' },
+                    { label: "Hard Candy / Brittle", next: 'hard', type: 'hard' },
+                    { label: "Decoration / Garnish", next: 'deco', type: 'deco' },
+                    { label: "Soft Candy / Chew", next: 'soft', type: 'soft' }
+                ]
+            },
+            sauce: {
+                q: "How much effort/risk do you want?",
+                opts: [
+                    { label: "Zero effort (Simple & Rich)", rec: 'butter', why: "Starting with butter (butterscotch) is foolproof and rich.", linkTo: 'butter_sauce' },
+                    { label: "Medium effort (Classic taste)", rec: 'dry', why: "Dry caramel cuts through cream perfectly for a classic sauce.", linkTo: 'dry_sauce' },
+                    { label: "High effort (Infused flavors)", rec: 'wet', why: "Wet caramel allows time to infuse flavors like vanilla bean.", linkTo: 'wet_basic' }
+                ]
+            },
+            hard: {
+                q: "What is the texture?",
+                opts: [
+                    { label: "Nutty & Crunchy (Brittle)", rec: 'dry', why: "Dry sugar cooks fast and creates a deep flavor that matches nuts.", linkTo: 'dry_praline' },
+                    { label: "Airy & Crunchy (Honeycomb)", rec: 'wet', why: "Use the Wet Method to reach Hard Crack (300°F), then whisk in baking soda for the foam.", linkTo: 'wet_honeycomb' },
+                    { label: "Glassy & Clear (Lollipop)", rec: 'wet', why: "Wet method prevents burning before you reach the 'Hard Crack' stage.", linkTo: 'wet_glass' },
+                    { label: "Buttery Crunch (Toffee)", rec: 'butter', why: "Toffee requires butter to be cooked with the sugar from the start.", linkTo: 'butter_toffee' }
+                ]
+            },
+            deco: {
+                q: "What does it look like?",
+                opts: [
+                    { label: "Spun Sugar / Cages", rec: 'wet', why: "You need the precision of wet caramel to stop exactly at amber.", linkTo: 'wet_basic' },
+                    { label: "Glass Coating (Fruit)", rec: 'wet', why: "Wet method creates a smooth, bubble-free glass layer.", linkTo: 'wet_glass' },
+                    { label: "Burnt Sugar Crust", rec: 'dry', why: "Sprinkling sugar directly (dry) is the only way to crust a Brûlée.", linkTo: 'dry_sauce' }
+                ]
+            },
+            soft: {
+                q: "Chewy texture?",
+                opts: [
+                    { label: "Fudge", rec: 'butter', why: "Fudge relies on milk solids in butter/cream cooked to Soft Ball.", linkTo: 'butter_sauce' },
+                    { label: "Salted Caramels", rec: 'wet', why: "Wet method allows you to add corn syrup to keep them chewy, not grainy.", linkTo: 'wet_basic' }
+                ]
+            }
+        };
+
+        // --- ICONS ---
+        const Icon = ({ name, size = 20, className }) => {
+            const containerRef = useRef(null);
+
+            useEffect(() => {
+                if (containerRef.current) {
+                    containerRef.current.innerHTML = '';
+                    const i = document.createElement('i');
+                    i.setAttribute('data-lucide', name);
+                    if (className) i.className = className;
+                    containerRef.current.appendChild(i);
+
+                    if (window.lucide) {
+                        window.lucide.createIcons({
+                            root: containerRef.current,
+                            attrs: { width: size, height: size, class: className }
+                        });
+                    }
+                }
+            }, [name, size, className]);
+
+            return <span ref={containerRef} style={{ display: 'inline-flex', alignItems: 'center' }} />;
+        };
+
+            // --- Modal Component (for generated recipes) ---
+            const Modal = ({ isOpen, onClose, title, content, isLoading, onCopy, onShare }) => {
+                if (!isOpen) return null;
+                const handleSaveAndShare = async () => {
+                    if (!content) return alert('No content to save.');
+                    const id = saveGeneratedRecipe(title || 'Generated Recipe', content);
+                    if (!id) return alert('Failed to save recipe.');
+                    await shareRecipe(id);
+                };
+
+                const handleSaveOnly = () => {
+                    if (!content) return alert('No content to save.');
+                    const id = saveGeneratedRecipe(title || 'Generated Recipe', content);
+                    if (!id) return alert('Failed to save recipe.');
+                    alert('Recipe saved locally. You can share it later.');
+                };
+
+                return (
+                    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[80] p-4">
+                        <div className="bg-white dark:bg-sugar-panel w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden animate-fadeIn">
+                            <div className="p-4 border-b border-gray-100 dark:border-gray-700 flex justify-between items-center">
+                                <div>
+                                    <h3 className="font-bold text-lg text-gray-800 dark:text-gray-100">{title}</h3>
+                                    <p className="text-xs text-gray-500 dark:text-gray-400">AI Generated — You can save or share this.</p>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <button onClick={onClose} className="text-gray-500 hover:text-gray-700 dark:hover:text-gray-200"><Icon name="x" size={20} /></button>
+                                </div>
+                            </div>
+                            <div className="p-6 max-h-[60vh] overflow-y-auto text-left prose prose-sm dark:prose-invert">
+                                {isLoading ? <div className="flex justify-center py-10"><div className="loader"></div></div> : <div dangerouslySetInnerHTML={{ __html: marked.parse(content || '') }} />}
+                            </div>
+                            <div className="p-4 border-t border-gray-100 dark:border-gray-700 flex gap-3 justify-end">
+                                <button onClick={() => { onCopy && onCopy(); }} className="bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 px-4 py-2 rounded-lg text-sm font-bold">Copy</button>
+                                <button onClick={handleSaveOnly} className="bg-white dark:bg-black/20 text-gray-700 dark:text-gray-200 px-4 py-2 rounded-lg text-sm border border-gray-200 dark:border-gray-600">Save</button>
+                                <button onClick={handleSaveAndShare} className="bg-amber-600 text-white px-4 py-2 rounded-lg text-sm font-bold">Save & Share</button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            };
+
+        // --- COMPONENTS ---
+
+        const NavBar = ({ active, setView, onOpenSettings }) => (
+            <nav className="fixed bottom-0 left-0 w-full bg-white dark:bg-sugar-panel border-t border-gray-100 dark:border-gray-700 pb-safe pt-2 px-2 flex justify-around items-center z-50 shadow-[0_-4px_20px_rgba(0,0,0,0.05)]">
+                {[
+                    { id: 'wizard', label: 'Wizard', icon: 'wand-2' },
+                    { id: 'methods', label: 'Methods', icon: 'book-open' },
+                    { id: 'recipes', label: 'Recipes', icon: 'scroll-text' },
+                    { id: 'ai', label: 'AI Chef', icon: 'sparkles' },
+                    { id: 'science', label: 'Science', icon: 'flask-conical' },
+                    { id: 'temps', label: 'Temps', icon: 'thermometer' }
+                ].map(item => (
+                    <button 
+                        key={item.id}
+                        onClick={() => setView(item.id)}
+                        className={`flex flex-col items-center p-2 transition-all duration-300 w-full ${active === item.id ? 'text-amber-600 dark:text-amber-400 -translate-y-1' : 'text-gray-400 dark:text-gray-500'}`}
+                    >
+                        <Icon name={item.icon} size={20} className={active === item.id ? "stroke-2" : "stroke-1"} />
+                        <span className="text-[10px] font-bold uppercase mt-1 tracking-wide">{item.label}</span>
+                    </button>
+                ))}
+            </nav>
+        );
+
+        const SettingsHeader = ({ onOpenSettings }) => (
+            <div className="absolute top-4 right-4 z-50">
+                <button 
+                    onClick={onOpenSettings}
+                    className="p-2 rounded-full bg-white/50 dark:bg-black/30 backdrop-blur-md shadow-sm text-gray-600 dark:text-gray-300 hover:bg-white dark:hover:bg-neutral-700 transition-all"
+                >
+                    <Icon name="settings" size={20} />
+                </button>
+            </div>
+        );
+
+        const SettingsModal = ({ isOpen, onClose, isDark, toggleTheme, apiKey, onApiKeyChange }) => {
+            if (!isOpen) return null;
+            
+            const [bugText, setBugText] = useState('');
+            const [localKey, setLocalKey] = useState(apiKey || '');
+            const [showKey, setShowKey] = useState(false);
+
+            useEffect(() => {
+                setLocalKey(apiKey || '');
+            }, [apiKey]);
+
+            const handleSaveKey = () => {
+                onApiKeyChange(localKey);
+            };
+
+            const handleReportBug = () => {
+                const subject = encodeURIComponent("Sugar Lab Bug Report");
+                const body = encodeURIComponent(`Description of the issue:\n${bugText}\n\n---\nContext:\nUser Agent: ${navigator.userAgent}\nDate: ${new Date().toLocaleString()}`);
+                window.location.href = `mailto:support@example.com?subject=${subject}&body=${body}`;
+            };
+
+            return (
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[70] p-4 animate-fadeIn">
+                    <div className="bg-white dark:bg-sugar-panel w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden slide-up max-h-[90vh] overflow-y-auto">
+                        <div className="p-4 border-b border-gray-100 dark:border-gray-700 flex justify-between items-center">
+                            <h3 className="font-bold text-lg text-gray-800 dark:text-gray-100">Settings</h3>
+                            <button onClick={onClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200">
+                                <Icon name="x" size={24} />
+                            </button>
+                        </div>
+                        <div className="p-6 space-y-6">
+                            {/* Theme Toggle */}
+                            <div className="flex justify-between items-center">
+                                <div className="flex items-center gap-3">
+                                    <div className="p-2 bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400 rounded-lg">
+                                        <Icon name="moon" size={20} />
+                                    </div>
+                                    <div>
+                                        <h4 className="font-bold text-gray-800 dark:text-gray-100">Dark Mode</h4>
+                                        <p className="text-xs text-gray-500 dark:text-gray-400">Easier on the eyes</p>
+                                    </div>
+                                </div>
+                                <button 
+                                    onClick={toggleTheme}
+                                    className={`w-12 h-6 rounded-full p-1 transition-colors ${isDark ? 'bg-indigo-600' : 'bg-gray-300'}`}
+                                >
+                                    <div className={`w-4 h-4 bg-white rounded-full shadow-md transform transition-transform ${isDark ? 'translate-x-6' : 'translate-x-0'}`} />
+                                </button>
+                            </div>
+
+                            <hr className="border-gray-100 dark:border-gray-700" />
+                            
+                            {/* API Key Section */}
+                            <div>
+                                <h4 className="font-bold text-gray-800 dark:text-gray-100 mb-2 flex items-center gap-2">
+                                    <Icon name="key" size={16} className="text-amber-500"/> AI Configuration
+                                </h4>
+                                <div className="bg-gray-50 dark:bg-black/20 p-3 rounded-xl border border-gray-200 dark:border-gray-600">
+                                    <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">Paste your Google Gemini API Key below to enable the AI Chef.</p>
+                                    <div className="relative">
+                                        <input 
+                                            type={showKey ? "text" : "password"}
+                                            value={localKey}
+                                            onChange={(e) => {
+                                                setLocalKey(e.target.value);
+                                                onApiKeyChange(e.target.value);
+                                            }}
+                                            placeholder="AIzaSy..."
+                                            className="w-full p-2 pr-10 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono"
+                                        />
+                                        <button 
+                                            onClick={() => setShowKey(!showKey)}
+                                            className="absolute right-2 top-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                                        >
+                                            <Icon name={showKey ? "eye-off" : "eye"} size={16} />
+                                        </button>
+                                    </div>
+                                    <p className="text-[10px] text-gray-400 mt-2">Key is saved to your browser's local storage.</p>
+                                </div>
+                            </div>
+
+                            <hr className="border-gray-100 dark:border-gray-700" />
+
+                            {/* Bug Report */}
+                            <div>
+                                <h4 className="font-bold text-gray-800 dark:text-gray-100 mb-2 flex items-center gap-2">
+                                    <Icon name="bug" size={16} className="text-red-500"/> Report a Bug
+                                </h4>
+                                <textarea 
+                                    value={bugText}
+                                    onChange={(e) => setBugText(e.target.value)}
+                                    placeholder="What went wrong?"
+                                    className="w-full p-3 border border-gray-200 dark:border-gray-600 rounded-xl text-sm mb-3 bg-gray-50 dark:bg-black/20 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                                    rows="3"
+                                />
+                                <button 
+                                    onClick={handleReportBug}
+                                    className="w-full bg-gray-800 dark:bg-gray-700 text-white py-2 rounded-lg text-sm font-bold hover:bg-gray-900 dark:hover:bg-gray-600 transition-colors"
+                                >
+                                    Generate Report Email
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const MethodCard = ({ data, isHighlighted, onViewRecipe }) => {
+            const cardRef = useRef(null);
+            useEffect(() => {
+                if (isHighlighted && cardRef.current) {
+                    cardRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    cardRef.current.classList.add('ring-4', 'ring-amber-300');
+                    setTimeout(() => cardRef.current.classList.remove('ring-4', 'ring-amber-300'), 1000);
+                }
+            }, [isHighlighted]);
+
+            return (
+                <div ref={cardRef} className={`rounded-2xl p-6 mb-6 shadow-sm hover:shadow-md transition-all duration-500 bg-white dark:bg-sugar-panel border border-gray-200 dark:border-gray-700 ${isHighlighted ? 'scale-105 shadow-lg border-amber-300' : ''}`}>
+                    <div className="flex justify-between items-start mb-4">
+                        <h3 className="text-2xl font-serif font-bold text-gray-800 dark:text-gray-100">{data.title}</h3>
+                        <div className={`p-2 rounded-lg ${data.bgIcon} ${data.color}`}>
+                            {data.id === 'dry' && <Icon name="flame" size={24} />}
+                            {data.id === 'wet' && <Icon name="droplets" size={24} />}
+                            {data.id === 'butter' && <Icon name="cookie" size={24} />}
+                        </div>
+                    </div>
+                    <p className="text-xs font-bold uppercase tracking-widest text-gray-400 dark:text-gray-500 mb-4">{data.subtitle}</p>
+                    <p className="mb-4 leading-relaxed text-gray-600 dark:text-gray-300">{data.desc}</p>
+                    <div className="grid grid-cols-2 gap-4 mt-4 bg-gray-50 dark:bg-black/20 p-4 rounded-xl">
+                        <div>
+                            <span className="text-xs font-bold uppercase text-green-600 dark:text-green-400">Pros</span>
+                            <ul className="mt-2 text-sm space-y-1 text-gray-600 dark:text-gray-300">{data.pros.map(p => <li key={p}>• {p}</li>)}</ul>
+                        </div>
+                        <div>
+                            <span className="text-xs font-bold uppercase text-red-600 dark:text-red-400">Cons</span>
+                            <ul className="mt-2 text-sm space-y-1 text-gray-600 dark:text-gray-300">{data.cons.map(c => <li key={c}>• {c}</li>)}</ul>
+                        </div>
+                    </div>
+                    <div className="mt-6 pt-4 border-t border-gray-100 dark:border-gray-700 flex justify-between items-center">
+                        <div>
+                            <span className="text-xs font-bold uppercase text-gray-400 dark:text-gray-500">Best For:</span>
+                            <p className="text-sm font-medium mt-1 text-gray-700 dark:text-gray-200">{data.bestFor}</p>
+                        </div>
+                        <button onClick={() => onViewRecipe(data.recipeId)} className="bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 px-4 py-2 rounded-lg text-sm font-bold hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors flex items-center gap-2">
+                            View Recipe <Icon name="arrow-right" size={14} />
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+
+        const RecipeCard = ({ recipe, isExpanded, onToggle }) => {
+            const cardRef = useRef(null);
+            
+            // --- PERSISTENCE LOGIC START ---
+            // Initialize checkbox state from localStorage
+            const [checkedItems, setCheckedItems] = useState(() => {
+                try {
+                    const saved = localStorage.getItem(`sugar_lab_checked_${recipe.id}`);
+                    return saved ? JSON.parse(saved) : {};
+                } catch (e) {
+                    return {};
+                }
+            });
+
+            // Handler to toggle checkbox and save to localStorage
+            const handleCheck = (index) => {
+                const newItems = { ...checkedItems, [index]: !checkedItems[index] };
+                setCheckedItems(newItems);
+                localStorage.setItem(`sugar_lab_checked_${recipe.id}`, JSON.stringify(newItems));
+            };
+            // --- PERSISTENCE LOGIC END ---
+
+            useEffect(() => {
+                if (isExpanded && cardRef.current) cardRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, [isExpanded]);
+
+            return (
+                <div ref={cardRef} className={`mb-4 rounded-xl border bg-white dark:bg-sugar-panel overflow-hidden transition-all duration-300 ${recipe.style} ${isExpanded ? 'shadow-md border-transparent' : 'border-gray-200 dark:border-gray-700 shadow-sm'}`}>
+                    <div onClick={onToggle} className="p-5 flex items-center justify-between cursor-pointer hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
+                        <div className="flex items-center gap-4">
+                             <div className={`w-10 h-10 rounded-full flex items-center justify-center text-white ${recipe.category === 'dry' ? 'bg-orange-500' : recipe.category === 'wet' ? 'bg-blue-500' : 'bg-yellow-500'}`}>
+                                {recipe.category === 'dry' && <Icon name="flame" size={18} />}
+                                {recipe.category === 'wet' && <Icon name="droplets" size={18} />}
+                                {recipe.category === 'butter' && <Icon name="cookie" size={18} />}
+                             </div>
+                            <div>
+                                <h3 className="font-bold text-lg leading-tight text-gray-800 dark:text-gray-100">{recipe.title}</h3>
+                                <p className="text-xs font-bold uppercase mt-1 text-gray-400 dark:text-gray-500">{recipe.yield}</p>
+                            </div>
+                        </div>
+                        <div className={`text-gray-400 transition-transform duration-300 ${isExpanded ? 'rotate-180 text-gray-600 dark:text-gray-200' : ''}`}><Icon name="chevron-down" size={20} /></div>
+                    </div>
+                    {isExpanded && (
+                        <div className="p-6 border-t border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-black/10">
+                            <h4 className="font-bold text-xs uppercase tracking-widest text-gray-500 dark:text-gray-400 mb-4">Ingredients</h4>
+                            <ul className="space-y-3 mb-8">
+                                {recipe.ingredients.map((ing, i) => (
+                                    <li key={i} className="flex items-start gap-3 text-sm text-gray-700 dark:text-gray-300">
+                                        <input 
+                                            type="checkbox" 
+                                            className="accent-amber-600 w-4 h-4 rounded border-gray-300 dark:border-gray-600 mt-0.5 bg-white dark:bg-gray-700"
+                                            checked={!!checkedItems[i]} 
+                                            onChange={() => handleCheck(i)}
+                                        />
+                                        <span className={`leading-relaxed ${checkedItems[i] ? 'line-through opacity-50' : ''}`}>{ing}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                            <h4 className="font-bold text-xs uppercase tracking-widest text-gray-500 dark:text-gray-400 mb-4">Instructions</h4>
+                            <ol className="space-y-6 relative border-l-2 border-gray-200 dark:border-gray-700 ml-2 pl-6">
+                                {recipe.steps.map((step, i) => (
+                                    <li key={i} className="relative text-sm leading-relaxed text-gray-700 dark:text-gray-300">
+                                        <span className="absolute -left-[31px] top-0 w-6 h-6 rounded-full bg-white dark:bg-gray-800 border-2 border-gray-200 dark:border-gray-600 flex items-center justify-center text-xs font-bold text-gray-500 dark:text-gray-400">{i + 1}</span>
+                                        {step}
+                                    </li>
+                                ))}
+                            </ol>
+                            <div className="mt-8 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-800 p-4 rounded-xl flex gap-3 items-start">
+                                <Icon name="alert-triangle" size={20} className="text-red-500 dark:text-red-400 shrink-0 mt-0.5" />
+                                <p className="text-sm text-red-800 dark:text-red-200 font-medium leading-relaxed">{recipe.warning}</p>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const WizardView = ({ onRecommend, apiKey, onOpenSettings }) => {
+            // --- WIZARD PERSISTENCE LOGIC START ---
+            const [history, setHistory] = useState(() => {
+                const saved = localStorage.getItem('sugar_lab_wizard_history');
+                return saved ? JSON.parse(saved) : ['start'];
+            });
+            const [userGoal, setUserGoal] = useState(() => {
+                return localStorage.getItem('sugar_lab_wizard_goal') || '';
+            });
+            const [result, setResult] = useState(() => {
+                const saved = localStorage.getItem('sugar_lab_wizard_result');
+                return saved ? JSON.parse(saved) : null;
+            });
+            const [aiAdvice, setAiAdvice] = useState(() => {
+                const saved = localStorage.getItem('sugar_lab_wizard_advice');
+                return saved ? JSON.parse(saved) : null;
+            });
+
+            // Effects to save state on change
+            useEffect(() => { localStorage.setItem('sugar_lab_wizard_history', JSON.stringify(history)); }, [history]);
+            useEffect(() => { localStorage.setItem('sugar_lab_wizard_goal', userGoal); }, [userGoal]);
+            useEffect(() => { 
+                if(result) localStorage.setItem('sugar_lab_wizard_result', JSON.stringify(result)); 
+                else localStorage.removeItem('sugar_lab_wizard_result');
+            }, [result]);
+            useEffect(() => { 
+                if(aiAdvice) localStorage.setItem('sugar_lab_wizard_advice', JSON.stringify(aiAdvice)); 
+                else localStorage.removeItem('sugar_lab_wizard_advice');
+            }, [aiAdvice]);
+            // --- WIZARD PERSISTENCE LOGIC END ---
+
+            const [loadingAdvice, setLoadingAdvice] = useState(false);
+            const [modalOpen, setModalOpen] = useState(false);
+            const [modalTitle, setModalTitle] = useState('');
+            const [modalContent, setModalContent] = useState('');
+            const [modalLoading, setModalLoading] = useState(false);
+            const [errorMsg, setErrorMsg] = useState('');
+
+            const currentStepId = history[history.length - 1];
+            const stepData = WIZARD_STEPS[currentStepId];
+
+            useEffect(() => {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }, [currentStepId]);
+
+            const handleOption = (opt) => {
+                if (opt.rec) {
+                    setHistory([...history, 'GOAL_INPUT']);
+                    setResult({ rec: opt.rec, why: opt.why, linkTo: opt.linkTo });
+                } else {
+                    setHistory([...history, opt.next]);
+                }
+            };
+
+            const handleGoalSubmit = () => setHistory([...history, 'RESULT']);
+
+            const handleReset = () => {
+                setResult(null); 
+                setHistory(['start']); 
+                setAiAdvice(null); 
+                setUserGoal('');
+                localStorage.removeItem('sugar_lab_wizard_history');
+                localStorage.removeItem('sugar_lab_wizard_goal');
+                localStorage.removeItem('sugar_lab_wizard_result');
+                localStorage.removeItem('sugar_lab_wizard_advice');
+            };
+
+            const handleGeminiResponse = (response) => {
+                if (response === "MISSING_API_KEY") {
+                    setErrorMsg("MISSING_API_KEY");
+                    return null;
+                }
+                setErrorMsg("");
+                return response;
+            };
+
+            const generateRecipe = async (itemName, type) => {
+                setErrorMsg("");
+                setModalTitle(itemName);
+                setModalContent('');
+                setModalLoading(true);
+                setModalOpen(true);
+                const prompt = `Generate a concise recipe for "${itemName}". Context: The user is making this to pair with a ${type} sugar creation. Format specifically for easy import into Recipe Keeper: Use clear "Ingredients" and "Instructions" headers. Use bullet points for ingredients. Use numbered list for steps. Keep formatting clean.`;
+                const text = await callGemini(prompt, "You are an expert pastry chef.", "text", apiKey);
+                
+                const processed = handleGeminiResponse(text);
+                if (processed) {
+                    setModalContent(processed);
+                } else {
+                    setModalContent("Please configure your API Key in settings to generate recipes.");
+                }
+                setModalLoading(false);
+            };
+
+            const handleCopyToRecipeKeeper = () => {
+                if (!modalContent) return;
+                let cleanText = modalContent.replace(/[*#]/g, '').replace(/\n\s*-\s*/g, '\n- ').replace(/\n\s*\d+\.\s*/g, '\n1. ');
+                navigator.clipboard.writeText(cleanText).then(() => alert("Recipe copied to clipboard!"));
+            };
+
+            useEffect(() => {
+                // Only fetch if we don't already have advice (persistence check)
+                if (currentStepId === 'RESULT' && result && !aiAdvice) {
+                    setErrorMsg("");
+                    const method = METHODS[result.rec];
+                    const goalText = userGoal ? `Specific Goal: "${userGoal}"` : "";
+                    const prompt = `The user is making a ${method.title} sugar creation. Reason for choice: "${result.why}". ${goalText}. Provide structured "Chef's Secrets" in strictly valid JSON format. Structure: { "variation": { "title": "Creative Name", "text": "Brief description." }, "tip": { "title": "Make-or-Break Tip", "text": "The crucial physics/chemistry detail." }, "pairing": { "title": "Dish Name", "text": "Why it works." } }`;
+                    setLoadingAdvice(true);
+                    
+                    callGemini(prompt, "You are a master pastry chef. Return ONLY raw JSON.", "json", apiKey).then(jsonStr => {
+                        const processed = handleGeminiResponse(jsonStr);
+                        if (!processed) {
+                            setLoadingAdvice(false);
+                            return;
+                        }
+                        try {
+                            const cleanJson = processed.replace(/```json|```/g, '').trim();
+                            setAiAdvice(JSON.parse(cleanJson));
+                        } catch (e) { setAiAdvice(null); }
+                        setLoadingAdvice(false);
+                    });
+                }
+            }, [currentStepId, result, apiKey]); // Removed aiAdvice from deps to prevent loop, logic handled inside
+
+            const goBack = () => {
+                if (history.length > 1) {
+                    setHistory(history.slice(0, -1));
+                    if (history[history.length - 1] === 'RESULT') {
+                        setAiAdvice(null);
+                        localStorage.removeItem('sugar_lab_wizard_advice');
+                    }
+                }
+            };
+
+            const MissingKeyBanner = () => (
+                <div className="bg-amber-100 border border-amber-300 text-amber-900 p-4 rounded-xl mb-6 flex items-center justify-between shadow-sm">
+                    <div className="flex items-center gap-2">
+                        <Icon name="key" size={20} />
+                        <span className="font-bold text-sm">AI Key Missing</span>
+                    </div>
+                    <button onClick={onOpenSettings} className="bg-amber-600 text-white text-xs font-bold px-3 py-2 rounded-lg hover:bg-amber-700">Add Key</button>
+                </div>
+            );
+
+            if (currentStepId === 'GOAL_INPUT') {
+                return (
+                    <div className="p-6 pt-12 slide-up max-w-lg mx-auto min-h-[60vh]">
+                        <button onClick={goBack} className="text-gray-400 mb-8 hover:text-amber-600 flex items-center gap-1 text-sm"><Icon name="arrow-left" size={16} /> Back</button>
+                        <h2 className="text-3xl font-serif font-bold text-gray-800 dark:text-gray-100 mb-4 leading-tight">One last thing...</h2>
+                        <p className="text-gray-600 dark:text-gray-400 mb-6">What specific dessert are you dreaming of? (Optional)</p>
+                        <input type="text" value={userGoal} onChange={(e) => setUserGoal(e.target.value)} placeholder="e.g. Topping for Earl Grey Ice Cream" className="w-full p-4 border border-amber-200 dark:border-gray-700 rounded-xl text-lg bg-white dark:bg-sugar-panel dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-amber-400 mb-6 shadow-sm" />
+                        <button onClick={handleGoalSubmit} className="w-full bg-amber-600 text-white py-4 rounded-xl font-bold shadow-lg hover:bg-amber-700 transition-all flex justify-center items-center gap-2">Reveal My Plan <Icon name="sparkles" size={20}/></button>
+                        <button onClick={handleGoalSubmit} className="w-full mt-4 text-gray-400 text-sm hover:text-gray-600 dark:hover:text-gray-300">Skip this step</button>
+                    </div>
+                );
+            }
+
+            if (currentStepId === 'RESULT' && result) {
+                const method = METHODS[result.rec];
+                return (
+                    <div className="h-full flex flex-col p-6 text-center slide-up pb-32">
+                        {errorMsg === "MISSING_API_KEY" && <MissingKeyBanner />}
+                        
+                        <div className="flex flex-col items-center mb-8">
+                            <div className="w-16 h-16 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center text-green-600 dark:text-green-400 mb-4 shadow-sm animate-bounce"><Icon name="check" size={32} /></div>
+                            <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">Use {method.title}</h2>
+                            <p className="text-gray-600 dark:text-gray-400 italic mt-2 max-w-xs mx-auto">"{result.why}"</p>
+                        </div>
+                        {userGoal && (
+                            <button onClick={() => generateRecipe(userGoal, method.title)} className="bg-gradient-to-r from-amber-500 to-orange-600 text-white text-lg font-bold py-4 px-8 rounded-xl shadow-xl hover:scale-105 transition-all flex items-center justify-center gap-3 w-full mb-4 border-2 border-white/20"><Icon name="sparkles" size={20} /> Generate Recipe for "{userGoal}"</button>
+                        )}
+                        <button onClick={() => onRecommend(result.linkTo)} className="bg-gray-900 dark:bg-gray-700 text-white text-lg font-bold py-4 px-8 rounded-xl shadow-xl hover:bg-black dark:hover:bg-gray-600 transition-all flex items-center justify-center gap-3 w-full mb-8"><Icon name="book-open" size={20} /> Go to Base Recipe</button>
+                        <div className="text-left space-y-4">
+                            <div className="flex items-center gap-2 text-amber-800 dark:text-amber-400 font-bold uppercase tracking-widest text-xs border-b border-amber-200 dark:border-amber-900 pb-2 mb-4"><Icon name="sparkles" size={14} /> Chef's Intelligence</div>
+                            {loadingAdvice ? <div className="flex justify-center py-10"><div className="loader"></div></div> : aiAdvice ? (
+                                <>
+                                    <div className="bg-purple-50 dark:bg-purple-900/20 border border-purple-100 dark:border-purple-800 p-5 rounded-xl shadow-sm">
+                                        <div className="flex items-start gap-3">
+                                            <div className="bg-purple-100 dark:bg-purple-900/50 p-2 rounded-lg text-purple-600 dark:text-purple-300 shrink-0"><Icon name="lightbulb" size={20} /></div>
+                                            <div>
+                                                <span className="text-xs font-bold text-purple-400 uppercase tracking-wide">Pro Variation</span>
+                                                <h3 className="font-bold text-purple-900 dark:text-purple-100 text-lg leading-tight mb-1">{aiAdvice.variation.title}</h3>
+                                                <p className="text-sm text-purple-800 dark:text-purple-200 opacity-80 leading-relaxed mb-3">{aiAdvice.variation.text}</p>
+                                                <button onClick={() => generateRecipe(aiAdvice.variation.title, "Variation")} className="text-xs font-bold bg-white dark:bg-transparent text-purple-600 dark:text-purple-300 px-3 py-2 rounded-lg border border-purple-200 dark:border-purple-700 hover:bg-purple-100 dark:hover:bg-purple-900/50 transition-colors">How do I make this?</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div className="bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-800 p-5 rounded-xl shadow-sm">
+                                        <div className="flex items-start gap-3">
+                                            <div className="bg-red-100 dark:bg-red-900/50 p-2 rounded-lg text-red-600 dark:text-red-300 shrink-0"><Icon name="alert-triangle" size={20} /></div>
+                                            <div>
+                                                <span className="text-xs font-bold text-red-400 uppercase tracking-wide">Make-or-Break Tip</span>
+                                                <h3 className="font-bold text-red-900 dark:text-red-100 text-lg leading-tight mb-1">{aiAdvice.tip.title}</h3>
+                                                <p className="text-sm text-red-800 dark:text-red-200 opacity-80 leading-relaxed">{aiAdvice.tip.text}</p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800 p-5 rounded-xl shadow-sm">
+                                        <div className="flex items-start gap-3">
+                                            <div className="bg-blue-100 dark:bg-blue-900/50 p-2 rounded-lg text-blue-600 dark:text-blue-300 shrink-0"><Icon name="utensils" size={20} /></div>
+                                            <div>
+                                                <span className="text-xs font-bold text-blue-400 uppercase tracking-wide">Perfect Pairing</span>
+                                                <h3 className="font-bold text-blue-900 dark:text-blue-100 text-lg leading-tight mb-1">{aiAdvice.pairing.title}</h3>
+                                                <p className="text-sm text-blue-800 dark:text-blue-200 opacity-80 leading-relaxed mb-3">{aiAdvice.pairing.text}</p>
+                                                <button onClick={() => generateRecipe(aiAdvice.pairing.title, "Pairing")} className="w-full bg-blue-600 dark:bg-blue-700 text-white py-2 rounded-lg text-sm font-bold shadow-sm hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors flex items-center justify-center gap-2"><Icon name="wand-2" size={14} /> Generate Recipe</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </>
+                            ) : errorMsg === "MISSING_API_KEY" ? 
+                                <div className="text-center py-6 text-gray-500 dark:text-gray-400">
+                                    <p>Configure AI Settings to see Chef's Intelligence.</p>
+                                </div>
+                            : <p className="text-center text-gray-400 text-sm py-4">Thinking...</p>}
+                        </div>
+                        <button onClick={handleReset} className="mt-10 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-sm font-medium flex items-center justify-center gap-1"><Icon name="rotate-ccw" size={14} /> Start Over</button>
+                        <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title={modalTitle} content={modalContent} isLoading={modalLoading} onCopy={handleCopyToRecipeKeeper} />
+                    </div>
+                );
+            }
+
+            return (
+                <div className="p-6 pt-6 slide-up max-w-lg mx-auto min-h-[60vh]">
+                    {history.length > 1 && <button onClick={goBack} className="text-gray-400 mb-8 hover:text-amber-600 flex items-center gap-1 text-sm"><Icon name="arrow-left" size={16} /> Back</button>}
+                    
+                    {currentStepId === 'start' ? (
+                        <div className="mb-10 animate-fadeIn">
+                             <h2 className="text-4xl font-serif font-bold text-amber-950 dark:text-amber-50 mb-3 leading-tight">Master the art of <span className="text-amber-600">cooked sugar</span>.</h2>
+                             <p className="text-gray-600 dark:text-gray-400 text-lg leading-relaxed mb-8">
+                                Your pocket companion for caramel, candy, and confections. 
+                            </p>
+                            <p className="text-xs font-bold uppercase tracking-widest text-gray-400 mb-4 border-b border-gray-100 dark:border-gray-800 pb-2">Start a project</p>
+                        </div>
+                    ) : (
+                        <h2 className="text-3xl font-serif font-bold text-gray-800 dark:text-gray-100 mb-8 leading-tight">{stepData.q}</h2>
+                    )}
+
+                    <div className="space-y-4">
+                        {stepData.opts.map((opt, idx) => (
+                            <button key={opt.label} onClick={() => handleOption(opt)} className="w-full p-4 bg-white dark:bg-sugar-panel border border-amber-100 dark:border-gray-700 rounded-xl shadow-sm hover:shadow-md hover:border-amber-400 dark:hover:border-amber-600 transition-all text-left flex items-center gap-4 group">
+                                {opt.type && <ProjectIcon type={opt.type} />}
+                                <div className="flex-1">
+                                    <span className="font-medium text-lg text-gray-700 dark:text-gray-200 group-hover:text-amber-800 dark:group-hover:text-amber-400">{opt.label}</span>
+                                </div>
+                                <Icon name="chevron-right" className="text-gray-300 dark:text-gray-600 group-hover:text-amber-500" />
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            );
+        };
+
+        const ScienceView = () => (
+            <div className="p-6 pb-28 max-w-lg mx-auto slide-up">
+                <h2 className="text-3xl font-serif font-bold text-gray-800 dark:text-gray-100 mb-6">Science & Substitutions</h2>
+                <h3 className="text-xs font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-4">Major Reactions</h3>
+                <div className="space-y-6 mb-10">{REACTIONS.map(item => (
+                    <div key={item.id} className="p-6 rounded-2xl bg-white dark:bg-sugar-panel border border-gray-200 dark:border-gray-700 shadow-sm">
+                        <div className="flex items-center gap-4 mb-4">
+                            <div className={`p-3 rounded-xl ${item.bgIcon} ${item.color}`}>
+                                <Icon name={item.icon} size={24} />
+                            </div>
+                            <div>
+                                <h3 className="font-bold text-lg text-gray-800 dark:text-gray-100 leading-tight">{item.title}</h3>
+                                <span className="text-xs font-bold text-gray-400 dark:text-gray-500 uppercase">{item.subtitle}</span>
+                            </div>
+                        </div>
+                        <p className="text-gray-600 dark:text-gray-300 text-sm leading-relaxed mb-4">{item.desc}</p>
+                        <div className="bg-gray-50 dark:bg-black/20 p-3 rounded-lg text-xs font-bold text-gray-600 dark:text-gray-400 flex items-start gap-2">
+                            <Icon name="lightbulb" size={14} className="mt-0.5 shrink-0" />
+                            {item.tip}
+                        </div>
+                    </div>
+                ))}</div>
+                <h3 className="text-xs font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-4">Substitution Guide</h3>
+                <div className="space-y-4">{SUBSTITUTIONS.map(item => (
+                    <div key={item.id} className="bg-white dark:bg-sugar-panel border border-gray-200 dark:border-gray-700 p-5 rounded-xl shadow-sm hover:border-amber-300 dark:hover:border-amber-600 transition-colors">
+                        <div className="flex gap-4">
+                            <div className="mt-1 text-gray-400 dark:text-gray-500"><Icon name="arrow-right-left" size={20} /></div>
+                            <div>
+                                <h4 className="font-bold text-gray-800 dark:text-gray-100 text-base mb-2">{item.swap}</h4>
+                                <div className="inline-block bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 text-[10px] font-bold uppercase px-2 py-1 rounded mb-2">Result: {item.result}</div>
+                                <p className="text-sm text-gray-500 dark:text-gray-400 leading-relaxed">{item.detail}</p>
+                            </div>
+                        </div>
+                    </div>
+                ))}</div>
+            </div>
+        );
+
+        const RecipesView = ({ activeRecipeId }) => {
+            const [expandedId, setExpandedId] = useState(activeRecipeId || null);
+
+            useEffect(() => {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+                if (activeRecipeId) {
+                    setExpandedId(activeRecipeId);
+                }
+            }, [activeRecipeId]);
+
+            const recipesByCat = Object.values(RECIPES).reduce((acc, r) => {
+                acc[r.category] = [...(acc[r.category] || []), r];
+                return acc;
+            }, {});
+
+            return (
+                <div className="p-6 pb-28 max-w-lg mx-auto slide-up">
+                    <h2 className="text-3xl font-serif font-bold text-gray-800 dark:text-gray-100 mb-6">Recipe Collection</h2>
+                    {['dry', 'wet', 'butter'].map(cat => (
+                        <div key={cat} className="mb-8">
+                            <h3 className="font-bold text-sm uppercase tracking-widest text-gray-400 mb-3 border-b border-gray-200 dark:border-gray-700 pb-1">
+                                {cat === 'dry' ? 'The Dry Method' : cat === 'wet' ? 'The Wet Method' : 'Butterscotch Method'}
+                            </h3>
+                            {(recipesByCat[cat] || []).map(recipe => (
+                                <RecipeCard 
+                                    key={recipe.id} 
+                                    recipe={recipe} 
+                                    isExpanded={expandedId === recipe.id}
+                                    onToggle={() => setExpandedId(expandedId === recipe.id ? null : recipe.id)}
+                                />
+                            ))}
+                        </div>
+                    ))}
+                </div>
+            );
+        };
+
+        const TempView = () => {
+            const [activeTemp, setActiveTemp] = useState(null);
+            return (
+                <div className="p-6 pb-24 max-w-lg mx-auto">
+                    <h2 className="text-3xl font-serif font-bold text-gray-800 dark:text-gray-100 mb-2">Temperature Guide</h2>
+                    <p className="text-gray-500 dark:text-gray-400 mb-8">Sugar behaves differently at every degree.</p>
+                    <div className="relative ml-8 border-l-4 border-gray-200 dark:border-gray-700 space-y-0">
+                        {TEMP_STAGES.map((stage, idx) => (
+                            <div key={idx} className="relative pl-8 pb-8 group">
+                                <div className={`absolute -left-[13px] top-1 w-6 h-6 rounded-full border-4 border-white dark:border-sugar-dark shadow-md transition-all cursor-pointer ${stage.visual} ${activeTemp === idx ? 'scale-125 ring-2 ring-amber-400' : ''}`} onClick={() => setActiveTemp(idx === activeTemp ? null : idx)}></div>
+                                <div className={`transition-all duration-300 cursor-pointer ${activeTemp === idx ? 'bg-white dark:bg-sugar-panel shadow-lg p-4 rounded-xl -ml-2' : 'opacity-70 hover:opacity-100'}`} onClick={() => setActiveTemp(idx === activeTemp ? null : idx)}>
+                                    <div className="flex justify-between items-baseline">
+                                        <h3 className={`font-bold text-lg ${activeTemp === idx ? 'text-amber-900 dark:text-amber-400' : 'text-gray-600 dark:text-gray-400'}`}>{stage.label}</h3>
+                                        <span className="font-mono font-bold text-sm text-gray-400 dark:text-gray-500">{stage.temp}°F</span>
+                                    </div>
+                                    {activeTemp === idx && <div className="mt-2 text-gray-600 dark:text-gray-300 text-sm animate-fadeIn"><p>{stage.desc}</p></div>}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        };
+
+        const AIChefView = ({ apiKey, onOpenSettings }) => {
+            const [mode, setMode] = useState('doctor');
+            
+            const MissingKeyUI = () => (
+                 <div className="bg-white dark:bg-sugar-panel border border-gray-200 dark:border-gray-700 p-8 rounded-2xl flex flex-col items-center justify-center shadow-sm text-center min-h-[300px]">
+                    <div className="w-16 h-16 bg-gray-100 dark:bg-gray-800 rounded-full flex items-center justify-center text-gray-400 mb-4">
+                        <Icon name="lock" size={32} />
+                    </div>
+                    <h3 className="font-serif font-bold text-2xl text-gray-800 dark:text-gray-100 mb-2">AI Chef Locked</h3>
+                    <p className="text-gray-500 dark:text-gray-400 text-sm mb-6 max-w-xs">Please add your Gemini API Key in Settings to unlock the Sugar Doctor and Flavor Twister.</p>
+                    <button onClick={onOpenSettings} className="bg-amber-600 text-white text-sm font-bold px-6 py-3 rounded-xl hover:bg-amber-700 shadow-lg transition-all hover:scale-105">Open Settings</button>
+                </div>
+            );
+
+            const TroubleshootChat = () => {
+                const [input, setInput] = useState('');
+                const [messages, setMessages] = useState([{ role: 'system', text: "Hello! I'm the Sugar Doctor. What's going wrong?" }]);
+                const [isLoading, setIsLoading] = useState(false);
+                const messagesEndRef = useRef(null);
+                
+                useEffect(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), [messages]);
+                
+                const handleSend = async () => {
+                    if (!input.trim()) return;
+                    const userText = input;
+                    setInput('');
+                    setMessages(prev => [...prev, { role: 'user', text: userText }]);
+                    setIsLoading(true);
+                    
+                    const reply = await callGemini(`User Problem: ${userText}. Advice?`, "You are an expert pastry chef. Concise advice.", "text", apiKey);
+                    
+                    if (reply === "MISSING_API_KEY") {
+                        setMessages(prev => [...prev, { role: 'system', text: "API Key Missing. Please check your settings." }]);
+                    } else {
+                        setMessages(prev => [...prev, { role: 'system', text: reply }]);
+                    }
+                    setIsLoading(false);
+                };
+                
+                if (!apiKey) return <MissingKeyUI />;
+
+                return (
+                    <div className="flex flex-col h-[60vh] bg-white dark:bg-sugar-panel rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
+                        <div className="bg-white dark:bg-sugar-panel p-4 border-b border-gray-100 dark:border-gray-700 flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center text-red-600 dark:text-red-400"><Icon name="stethoscope" size={20} /></div>
+                            <div>
+                                <h3 className="font-bold text-gray-800 dark:text-gray-100 text-sm">Sugar Doctor</h3>
+                                <p className="text-xs text-green-600 dark:text-green-400 font-bold flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-green-500"></span> Online</p>
+                            </div>
+                        </div>
+                        <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50 dark:bg-black/20">
+                            {messages.map((m, i) => (
+                                <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                    <div className={`max-w-[85%] p-4 rounded-2xl text-sm leading-relaxed shadow-sm ${m.role === 'user' ? 'bg-amber-600 text-white rounded-br-sm' : 'bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-bl-sm border border-gray-100 dark:border-gray-600'}`}>
+                                        {m.role === 'user' ? m.text : <div className="prose prose-sm max-w-none dark:prose-invert" dangerouslySetInnerHTML={{ __html: marked.parse(m.text) }} />}
+                                    </div>
+                                </div>
+                            ))}
+                            {isLoading && <div className="flex justify-start"><div className="bg-white dark:bg-gray-700 p-4 rounded-2xl rounded-bl-sm border border-gray-100 dark:border-gray-600"><div className="loader"></div></div></div>}
+                            <div ref={messagesEndRef} />
+                        </div>
+                        <div className="p-4 bg-white dark:bg-sugar-panel border-t border-gray-100 dark:border-gray-700 flex gap-2">
+                            <input type="text" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleSend()} placeholder="Describe your issue..." className="flex-1 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-600 text-gray-800 dark:text-gray-100 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all" />
+                            <button onClick={handleSend} className="bg-amber-600 text-white p-3 rounded-xl hover:bg-amber-700 transition-colors shadow-sm"><Icon name="send" size={20} /></button>
+                        </div>
+                    </div>
+                );
+            };
+
+            const FlavorGenerator = () => {
+                const [base, setBase] = useState('Wet Method');
+                const [flavor, setFlavor] = useState('');
+                const [result, setResult] = useState(null);
+                const [loading, setLoading] = useState(false);
+                
+                const handleGenerate = async () => {
+                    if (!flavor.trim()) return;
+                    setLoading(true);
+                    const reply = await callGemini(`Base: ${base}. Flavor: ${flavor}. Create recipe mod.`, "Creative pastry chef. Markdown.", "text", apiKey);
+                    if (reply === "MISSING_API_KEY") {
+                        setResult("Please add your API Key in Settings to use this feature.");
+                    } else {
+                        setResult(reply);
+                    }
+                    setLoading(false);
+                };
+
+                if (!apiKey) return <MissingKeyUI />;
+
+                return (
+                    <div className="space-y-6">
+                        <div className="bg-white dark:bg-sugar-panel p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700">
+                            <div className="flex items-center gap-3 mb-6">
+                                <div className="p-2 bg-purple-100 dark:bg-purple-900/30 rounded-lg text-purple-600 dark:text-purple-400"><Icon name="wand-2" size={24} /></div>
+                                <h3 className="font-bold text-gray-800 dark:text-gray-100 text-xl">Flavor Twister</h3>
+                            </div>
+                            
+                            <div className="space-y-4">
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2">Base Method</label>
+                                    <div className="relative">
+                                        <select value={base} onChange={(e) => setBase(e.target.value)} className="w-full p-4 bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-gray-600 rounded-xl text-gray-800 dark:text-gray-200 appearance-none focus:outline-none focus:ring-2 focus:ring-purple-500 transition-all">
+                                            <option>Wet Method (Sauce/Candy)</option><option>Dry Method (Praline/Amber)</option><option>Butterscotch (Rich/Creamy)</option>
+                                        </select>
+                                        <div className="absolute right-4 top-4 pointer-events-none text-gray-400"><Icon name="chevron-down" size={20}/></div>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2">Flavor Inspiration</label>
+                                    <input type="text" value={flavor} onChange={(e) => setFlavor(e.target.value)} placeholder="e.g. Earl Grey, Miso, Rosemary..." className="w-full p-4 bg-gray-50 dark:bg-black/20 border border-gray-200 dark:border-gray-600 rounded-xl text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-500 transition-all" />
+                                </div>
+                                <button onClick={handleGenerate} disabled={loading} className="w-full bg-purple-600 text-white py-4 rounded-xl font-bold shadow-lg hover:bg-purple-700 transition-all flex items-center justify-center gap-2 mt-2">{loading ? <div className="loader border-t-white"></div> : <>Generate Variant <Icon name="sparkles" size={18}/></>}</button>
+                            </div>
+                        </div>
+                        {result && <div className="bg-white dark:bg-sugar-panel p-6 rounded-2xl shadow-md border border-purple-100 dark:border-purple-900/30 animate-fadeIn text-left"><h4 className="font-bold text-purple-900 dark:text-purple-300 mb-4 flex items-center gap-2"><Icon name="chef-hat" size={20}/> Chef's Notes</h4><div className="text-sm text-gray-600 dark:text-gray-300 leading-relaxed prose prose-sm max-w-none dark:prose-invert" dangerouslySetInnerHTML={{ __html: marked.parse(result) }} /></div>}
+                    </div>
+                );
+            };
+
+            return (
+                <div className="p-6 pb-28 max-w-lg mx-auto slide-up">
+                    <h2 className="text-3xl font-serif font-bold text-gray-800 dark:text-gray-100 mb-6">AI Chef Assistant</h2>
+                    <div className="grid grid-cols-2 gap-3 mb-8">
+                        <button onClick={() => setMode('doctor')} className={`py-3 px-4 rounded-xl text-sm font-bold transition-all flex flex-col items-center gap-2 border ${mode === 'doctor' ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300' : 'bg-white dark:bg-sugar-panel border-gray-200 dark:border-gray-700 text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5'}`}>
+                            <Icon name="stethoscope" size={24} />
+                            <span>Doctor</span>
+                        </button>
+                        <button onClick={() => setMode('flavor')} className={`py-3 px-4 rounded-xl text-sm font-bold transition-all flex flex-col items-center gap-2 border ${mode === 'flavor' ? 'bg-purple-50 dark:bg-purple-900/20 border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300' : 'bg-white dark:bg-sugar-panel border-gray-200 dark:border-gray-700 text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5'}`}>
+                            <Icon name="sparkles" size={24} />
+                            <span>Twister</span>
+                        </button>
+                    </div>
+                    {mode === 'doctor' ? <TroubleshootChat /> : <FlavorGenerator />}
+                </div>
+            );
+        };
+
+        // ... existing App component code ...
+        const App = () => {
+            const [view, setView] = useState('wizard');
+            const [isDark, setIsDark] = useState(false);
+            const [settingsOpen, setSettingsOpen] = useState(false);
+            const [highlightedMethod, setHighlightedMethod] = useState(null);
+            const [highlightedRecipe, setHighlightedRecipe] = useState(null);
+            const [apiKey, setApiKey] = useState(localStorage.getItem('sugar_lab_api_key') || '');
+            const [sharedModalOpen, setSharedModalOpen] = useState(false);
+            const [sharedModalTitle, setSharedModalTitle] = useState('');
+            const [sharedModalContent, setSharedModalContent] = useState('');
+
+            useEffect(() => {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }, [view]);
+
+            useEffect(() => {
+                const savedTheme = localStorage.getItem('sugar_lab_theme');
+                if (savedTheme === 'dark') {
+                    setIsDark(true);
+                    document.documentElement.classList.add('dark');
+                }
+                // Check for shared recipe in URL hash on first load
+                try {
+                    const m = window.location.hash.match(/recipe=([^&]+)/);
+                    if (m && m[1]) {
+                        const id = decodeURIComponent(m[1]);
+                        const rec = getGeneratedRecipe(id);
+                        if (rec) {
+                            setSharedModalTitle(rec.title || 'Shared Recipe');
+                            setSharedModalContent(rec.content || '');
+                            setSharedModalOpen(true);
+                            setView('recipes');
+                            setHighlightedRecipe(id);
+                        }
+                        // remove hash so it doesn't reopen repeatedly
+                        history.replaceState(null, '', window.location.pathname + window.location.search);
+                    }
+                } catch (e) {}
+            }, []);
+
+            const toggleTheme = () => {
+                const newMode = !isDark;
+                setIsDark(newMode);
+                if (newMode) {
+                    document.documentElement.classList.add('dark');
+                    localStorage.setItem('sugar_lab_theme', 'dark');
+                } else {
+                    document.documentElement.classList.remove('dark');
+                    localStorage.setItem('sugar_lab_theme', 'light');
+                }
+            };
+
+            const handleApiKeyChange = (key) => {
+                setApiKey(key);
+                localStorage.setItem('sugar_lab_api_key', key);
+            };
+
+            const handleRecommendation = (targetId) => {
+                if (targetId.includes('_')) {
+                    setHighlightedRecipe(targetId);
+                    setView('recipes');
+                } else {
+                    setHighlightedMethod(targetId);
+                    setView('methods');
+                }
+            };
+
+            const handleViewRecipe = (recipeId) => {
+                setHighlightedRecipe(recipeId);
+                setView('recipes');
+            };
+
+            useEffect(() => {
+                if (view !== 'methods') setHighlightedMethod(null);
+                if (view !== 'recipes') setHighlightedRecipe(null);
+            }, [view]);
+
+            return (
+                <div className="min-h-screen flex flex-col">
+                    <header className="bg-white/80 dark:bg-black/50 backdrop-blur-md border-b border-gray-100 dark:border-gray-800 sticky top-0 z-40 px-6 py-4 flex items-center justify-center">
+                        <div className="flex items-center gap-3">
+                            <AppLogo />
+                            <h1 className="font-serif font-bold text-xl tracking-tight text-amber-950 dark:text-amber-100">The Sugar Lab</h1>
+                        </div>
+                        <SettingsHeader onOpenSettings={() => setSettingsOpen(true)} />
+                    </header>
+
+                    <main className="pb-24 flex-1">
+                        {view === 'wizard' && <WizardView onRecommend={handleRecommendation} apiKey={apiKey} onOpenSettings={() => setSettingsOpen(true)} />}
+                        {view === 'methods' && (
+                            <div className="p-6 max-w-lg mx-auto slide-up">
+                                <h2 className="text-3xl font-serif font-bold text-gray-800 dark:text-gray-100 mb-6">The Methods</h2>
+                                {Object.values(METHODS).map(m => (
+                                    <MethodCard 
+                                        key={m.id} 
+                                        data={m} 
+                                        isHighlighted={highlightedMethod === m.id} 
+                                        onViewRecipe={handleViewRecipe}
+                                    />
+                                ))}
+                            </div>
+                        )}
+                        {view === 'recipes' && <RecipesView activeRecipeId={highlightedRecipe} />}
+                        {view === 'science' && <ScienceView />}
+                        {view === 'temps' && <TempView />}
+                        {view === 'ai' && <AIChefView apiKey={apiKey} onOpenSettings={() => setSettingsOpen(true)} />}
+                    </main>
+
+                    <NavBar active={view} setView={setView} />
+                    <SettingsModal 
+                        isOpen={settingsOpen} 
+                        onClose={() => setSettingsOpen(false)} 
+                        isDark={isDark} 
+                        toggleTheme={toggleTheme}
+                        apiKey={apiKey}
+                        onApiKeyChange={handleApiKeyChange}
+                    />
+                    <Modal isOpen={sharedModalOpen} onClose={() => setSharedModalOpen(false)} title={sharedModalTitle} content={sharedModalContent} isLoading={false} />
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
