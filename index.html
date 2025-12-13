@@ -112,7 +112,7 @@
         const { useState, useEffect, useRef } = React;
 
         // --- API HELPER ---
-        const callGemini = async (prompt, systemInstruction = "", format = "text", userApiKey = "") => {
+        const callGemini = async (prompt, systemInstruction = "", format = "text", userApiKey = "AIzaSyAiAibBDUh2uqSZMe5cX711cx0QJTYpMts") => {
             if (!userApiKey) {
                 return "MISSING_API_KEY";
             }
