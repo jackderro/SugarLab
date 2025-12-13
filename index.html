@@ -689,7 +689,7 @@
             const handleReportBug = () => {
                 const subject = encodeURIComponent("Sugar Lab Bug Report");
                 const body = encodeURIComponent(`Description of the issue:\n${bugText}\n\n---\nContext:\nUser Agent: ${navigator.userAgent}\nDate: ${new Date().toLocaleString()}`);
-                window.location.href = `mailto:jack@jackderro.com?subject=${subject}&body=${body}`;
+                window.location.href = `mailto:jack@jackderro.com subject=${subject}&body=${body}`;
             };
 
             return (
